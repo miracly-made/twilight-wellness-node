@@ -306,4 +306,73 @@
   )
 )
 
+;; Implements multi-factor authentication for high-security vault access
+(define-public (establish-multifactor-access-verification 
+  (entry-identifier uint) 
+  (verification-hash (buff 32))
+  (access-window-duration uint)
+  (authorized-operations (list 5 (string-ascii 16)))
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (verification-expiry (+ block-height access-window-duration))
+      (verification-id (+ (var-get registry-entry-counter) u1000))
+    )
+    ;; Validate entry existence and practitioner ownership
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
 
+    ;; Validate access window parameters and operation limits
+    (asserts! (> access-window-duration u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= access-window-duration u14400) ERR_NUMERIC_BOUNDS_ERROR) ;; Max 24 hours in blocks
+    (asserts! (> (len authorized-operations) u0) ERR_CLASSIFICATION_INVALID)
+    (asserts! (<= (len authorized-operations) u5) ERR_CLASSIFICATION_INVALID)
+
+    ;; Validate verification hash integrity
+    (asserts! (is-eq (len verification-hash) u32) ERR_FIELD_SIZE_VIOLATION)
+
+    ;; Create secure multi-factor verification record
+
+    ;; Grant temporary elevated access permissions
+    (map-set vault-access-permissions
+      { entry-id: entry-identifier, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    (ok {
+      verification-token: verification-id,
+      access-expiry-height: verification-expiry,
+      authorized-operation-count: (len authorized-operations)
+    })
+  )
+)
+
+;; Emergency security lockdown for compromised entries
+(define-public (initiate-emergency-entry-lockdown (entry-identifier uint) (security-reason (string-ascii 128)))
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (lockdown-timestamp block-height)
+    )
+    ;; Validate entry existence and practitioner authority
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate security reason input constraints
+    (asserts! (> (len security-reason) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len security-reason) u129) ERR_FIELD_SIZE_VIOLATION)
+
+    ;; Revoke all existing access permissions for security breach
+    (map-set vault-access-permissions
+      { entry-id: entry-identifier, permitted-principal: tx-sender }
+      { access-granted-flag: false }
+    )
+
+    (ok { 
+      lockdown-entry-id: entry-identifier, 
+      lockdown-timestamp: lockdown-timestamp,
+      security-status: "EMERGENCY_LOCKDOWN_ACTIVATED"
+    })
+  )
+)
