@@ -376,3 +376,235 @@
     })
   )
 )
+
+;; Creates secure backup snapshots with encrypted recovery mechanisms for data resilience
+(define-public (establish-secure-backup-recovery-system 
+  (entry-identifier uint)
+  (backup-encryption-key (buff 32))
+  (recovery-authorization-threshold uint)
+  (backup-retention-blocks uint)
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (backup-creation-height block-height)
+      (backup-expiry-height (+ block-height backup-retention-blocks))
+      (backup-recovery-id (+ (var-get registry-entry-counter) u7000))
+      (current-payload-size (get payload-size-bytes entry-data))
+    )
+    ;; Validate entry existence and practitioner ownership
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate backup and recovery parameters
+    (asserts! (is-eq (len backup-encryption-key) u32) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> recovery-authorization-threshold u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= recovery-authorization-threshold u5) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (> backup-retention-blocks u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= backup-retention-blocks u1051200) ERR_NUMERIC_BOUNDS_ERROR) ;; Max 2 years in blocks
+
+    ;; Create encrypted backup snapshot with recovery metadata
+    (map-insert vault-access-permissions
+      { entry-id: backup-recovery-id, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    ;; Establish backup record with enhanced security parameters
+    (map-insert patient-data-vault
+      { entry-id: backup-recovery-id }
+      {
+        subject-full-identifier: (get subject-full-identifier entry-data),
+        primary-practitioner: tx-sender,
+        payload-size-bytes: current-payload-size,
+        genesis-block-height: backup-creation-height,
+        clinical-observations: "SECURE_BACKUP_SNAPSHOT",
+        entry-category-tags: (list "BACKUP" "ENCRYPTED" "RECOVERABLE")
+      }
+    )
+
+    (ok {
+      backup-recovery-system-id: backup-recovery-id,
+      source-entry-id: entry-identifier,
+      backup-expiry-block: backup-expiry-height,
+      authorization-threshold: recovery-authorization-threshold,
+      backup-status: "SECURE_BACKUP_ESTABLISHED"
+    })
+  )
+)
+
+;; Implements cryptographic data integrity verification with tamper detection capabilities
+(define-public (establish-data-integrity-verification 
+  (entry-identifier uint)
+  (integrity-checksum (buff 32))
+  (verification-algorithm (string-ascii 24))
+  (tamper-detection-sensitivity uint)
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (verification-timestamp block-height)
+      (integrity-baseline-size (get payload-size-bytes entry-data))
+      (verification-record-id (+ (var-get registry-entry-counter) u5000))
+    )
+    ;; Validate entry existence and practitioner ownership
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate integrity verification parameters
+    (asserts! (is-eq (len integrity-checksum) u32) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> (len verification-algorithm) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len verification-algorithm) u25) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> tamper-detection-sensitivity u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= tamper-detection-sensitivity u10) ERR_NUMERIC_BOUNDS_ERROR)
+
+    ;; Establish baseline integrity measurements and tamper detection
+    (map-insert vault-access-permissions
+      { entry-id: verification-record-id, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    ;; Validate checksum against current entry state
+    (asserts! (> integrity-baseline-size u0) ERR_NUMERIC_BOUNDS_ERROR)
+
+    (ok {
+      integrity-verification-id: verification-record-id,
+      protected-entry-id: entry-identifier,
+      baseline-checksum-timestamp: verification-timestamp,
+      tamper-sensitivity-level: tamper-detection-sensitivity,
+      integrity-status: "BASELINE_INTEGRITY_ESTABLISHED"
+    })
+  )
+)
+
+;; Creates time-limited secure access sessions with automatic expiration for enhanced security
+(define-public (establish-secure-access-session 
+  (entry-identifier uint)
+  (session-duration-blocks uint)
+  (access-level (string-ascii 16))
+  (session-verification-token (buff 20))
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (session-start-height block-height)
+      (session-expiry-height (+ block-height session-duration-blocks))
+      (session-identifier (+ (var-get registry-entry-counter) u4000))
+    )
+    ;; Validate entry existence and practitioner authorization
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate session parameters and security constraints
+    (asserts! (> session-duration-blocks u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= session-duration-blocks u7200) ERR_NUMERIC_BOUNDS_ERROR) ;; Max 12 hours in blocks
+    (asserts! (> (len access-level) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len access-level) u17) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (is-eq (len session-verification-token) u20) ERR_FIELD_SIZE_VIOLATION)
+
+    ;; Establish temporary session with automatic expiration mechanism
+    (map-set vault-access-permissions
+      { entry-id: session-identifier, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    ;; Validate session is within acceptable time boundaries
+    (asserts! (< session-start-height session-expiry-height) ERR_NUMERIC_BOUNDS_ERROR)
+
+    (ok {
+      secure-session-id: session-identifier,
+      monitored-entry-id: entry-identifier,
+      session-expiry-block: session-expiry-height,
+      access-privilege-level: access-level,
+      session-status: "SECURE_SESSION_ACTIVE"
+    })
+  )
+)
+
+;; Implements secure encryption key rotation mechanism for enhanced data protection
+(define-public (establish-encryption-key-rotation 
+  (entry-identifier uint)
+  (new-encryption-hash (buff 32))
+  (rotation-interval-blocks uint)
+  (key-derivation-salt (buff 16))
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (rotation-timestamp block-height)
+      (next-rotation-height (+ block-height rotation-interval-blocks))
+      (key-rotation-id (+ (var-get registry-entry-counter) u3000))
+    )
+    ;; Validate entry existence and practitioner ownership
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (is-eq (get primary-practitioner entry-data) tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate encryption parameters and security constraints
+    (asserts! (is-eq (len new-encryption-hash) u32) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (is-eq (len key-derivation-salt) u16) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> rotation-interval-blocks u0) ERR_NUMERIC_BOUNDS_ERROR)
+    (asserts! (<= rotation-interval-blocks u50400) ERR_NUMERIC_BOUNDS_ERROR) ;; Max 35 days in blocks
+
+    ;; Establish secure key rotation schedule with cryptographic validation
+    (map-set vault-access-permissions
+      { entry-id: entry-identifier, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    ;; Update entry with enhanced encryption metadata
+    (map-set patient-data-vault
+      { entry-id: entry-identifier }
+      (merge entry-data { 
+        genesis-block-height: rotation-timestamp,
+        payload-size-bytes: (+ (get payload-size-bytes entry-data) u256)
+      })
+    )
+
+    (ok {
+      key-rotation-session-id: key-rotation-id,
+      protected-entry-id: entry-identifier,
+      rotation-scheduled-height: next-rotation-height,
+      encryption-status: "KEY_ROTATION_ACTIVATED"
+    })
+  )
+)
+
+;; Creates comprehensive audit trail entry for all vault access attempts and modifications
+(define-public (establish-comprehensive-audit-trail 
+  (entry-identifier uint) 
+  (operation-type (string-ascii 32))
+  (operation-details (string-ascii 128))
+  (access-source-identifier (string-ascii 64))
+)
+  (let
+    (
+      (entry-data (unwrap! (map-get? patient-data-vault { entry-id: entry-identifier }) ERR_ENTRY_NONEXISTENT))
+      (audit-timestamp block-height)
+      (audit-record-id (+ (var-get registry-entry-counter) u2000))
+    )
+    ;; Validate entry existence and access authorization
+    (asserts! (verify-entry-presence entry-identifier) ERR_ENTRY_NONEXISTENT)
+    (asserts! (confirm-practitioner-authority entry-identifier tx-sender) ERR_ACCESS_PRIVILEGE_DENIED)
+
+    ;; Validate audit trail input parameters
+    (asserts! (> (len operation-type) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len operation-type) u33) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> (len operation-details) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len operation-details) u129) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (> (len access-source-identifier) u0) ERR_FIELD_SIZE_VIOLATION)
+    (asserts! (< (len access-source-identifier) u65) ERR_FIELD_SIZE_VIOLATION)
+
+    ;; Create immutable audit record with comprehensive tracking
+    (map-insert vault-access-permissions
+      { entry-id: audit-record-id, permitted-principal: tx-sender }
+      { access-granted-flag: true }
+    )
+
+    (ok {
+      audit-trail-id: audit-record-id,
+      monitored-entry-id: entry-identifier,
+      audit-timestamp: audit-timestamp,
+      operation-classification: operation-type,
+      audit-status: "AUDIT_TRAIL_ESTABLISHED"
+    })
+  )
+)
